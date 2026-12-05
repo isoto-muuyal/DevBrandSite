@@ -2,10 +2,13 @@ import { type ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } fro
 import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { type Article } from "@shared/schema";
 import { apiRequest } from "@/lib/queryClient";
+import AnalyticsDashboard from "@/components/admin/analytics-dashboard";
+import ContentEditor from "@/components/admin/content-editor";
 
 type AnalyticsEvent = {
-  type: "visit" | "interaction" | "download";
-  ip: string;
+  type: "visit" | "interaction" | "download" | "contact";
+  visitorId: string;
+  sessionId?: string;
   location: string;
   page: string;
   target?: string;
@@ -134,7 +137,8 @@ export default function AdminPage() {
   const [uploadingCoverImage, setUploadingCoverImage] = useState(false);
   const [uploadingResume, setUploadingResume] = useState(false);
   const [saveMessage, setSaveMessage] = useState("");
-  const [activeTab, setActiveTab] = useState<"analytics" | "blog" | "resume">("analytics");
+  const [activeTab, setActiveTab] = useState<"analytics" | "content" | "blog" | "resume">("analytics");
+  const [dashboardRefreshKey, setDashboardRefreshKey] = useState(0);
   const [pageSize, setPageSize] = useState(20);
   const [currentPage, setCurrentPage] = useState(1);
   const [chartGranularity, setChartGranularity] = useState<"day" | "week">("day");
@@ -149,6 +153,11 @@ export default function AdminPage() {
   const selectedEntry = useMemo(
     () => entries.find((entry) => entry.id === selectedEntryId) || null,
     [entries, selectedEntryId],
+  );
+
+  const articleTitles = useMemo(
+    () => Object.fromEntries(entries.map((entry) => [entry.slug, entry.title])),
+    [entries],
   );
 
   const events = report?.events || [];
@@ -179,7 +188,7 @@ export default function AdminPage() {
   const filteredStats = useMemo(() => {
     const visits = filteredEvents.filter((event) => event.type === "visit");
     return {
-      uniqueVisits: new Set(visits.map((event) => event.ip)).size,
+      uniqueVisits: new Set(visits.map((event) => event.visitorId)).size,
       totalVisits: visits.length,
       totalInteractions: filteredEvents.filter((event) => event.type === "interaction").length,
       resumeDownloads: filteredEvents.filter(
@@ -240,7 +249,7 @@ export default function AdminPage() {
       const bucket = buckets.get(key)!;
 
       if (event.type === "visit") {
-        bucket.uniqueIps.add(event.ip);
+        bucket.uniqueIps.add(event.visitorId);
         bucket.pageVisits += 1;
       } else if (event.type === "interaction") {
         bucket.clicks += 1;
@@ -265,10 +274,20 @@ export default function AdminPage() {
       return;
     }
 
-    const headers = ["Timestamp", "Type", "Page/Target", "IP", "Location"];
+    const headers = ["Timestamp", "Type", "Page/Target", "Visitor", "Session", "Country", "Source"];
     const escapeCsvValue = (value: string) => `"${value.replace(/"/g, '""')}"`;
     const rows = events.map((event) =>
-      [event.timestamp, event.type, event.page, event.ip, event.location].map(escapeCsvValue).join(","),
+      [
+        event.timestamp,
+        event.type,
+        event.page,
+        event.visitorId,
+        event.sessionId || "",
+        event.location,
+        event.source || "direct",
+      ]
+        .map(escapeCsvValue)
+        .join(","),
     );
     const csvContent = [headers.join(","), ...rows].join("\n");
 
@@ -611,7 +630,7 @@ export default function AdminPage() {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h1 className="text-3xl font-semibold">Admin</h1>
-            <p className="text-sm text-gray-500">Analytics, blog entry management, and resume uploads</p>
+            <p className="text-sm text-gray-500">Analytics, front page content, blog entries, and resume uploads</p>
           </div>
           <div className="flex gap-2">
             {activeTab === "blog" && (
@@ -625,7 +644,10 @@ export default function AdminPage() {
             )}
             <button
               className="rounded border border-gray-300 px-3 py-2 text-sm hover:bg-gray-100"
-              onClick={() => void loadAdminData()}
+              onClick={() => {
+                setDashboardRefreshKey((key) => key + 1);
+                void loadAdminData();
+              }}
               type="button"
             >
               Refresh
@@ -640,7 +662,7 @@ export default function AdminPage() {
           </div>
         </div>
 
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             className={`rounded-lg px-4 py-2 text-sm font-medium ${
               activeTab === "analytics" ? "bg-blue-600 text-white" : "border border-gray-300 hover:bg-gray-100"
@@ -649,6 +671,15 @@ export default function AdminPage() {
             type="button"
           >
             Analytics
+          </button>
+          <button
+            className={`rounded-lg px-4 py-2 text-sm font-medium ${
+              activeTab === "content" ? "bg-blue-600 text-white" : "border border-gray-300 hover:bg-gray-100"
+            }`}
+            onClick={() => setActiveTab("content")}
+            type="button"
+          >
+            Front Page
           </button>
           <button
             className={`rounded-lg px-4 py-2 text-sm font-medium ${
@@ -675,6 +706,13 @@ export default function AdminPage() {
 
         {activeTab === "analytics" ? (
           <>
+            <AnalyticsDashboard articleTitles={articleTitles} refreshKey={dashboardRefreshKey} />
+
+            <div className="border-t border-gray-200 pt-4">
+              <h2 className="text-xl font-semibold">Event explorer</h2>
+              <p className="text-xs text-gray-500">Raw events with custom date filters and CSV export.</p>
+            </div>
+
             <div className="rounded-lg border border-gray-300 p-4">
               <div className="flex flex-wrap items-center gap-3">
                 <div className="flex gap-1 rounded border border-gray-300 p-0.5 text-sm">
@@ -900,17 +938,17 @@ export default function AdminPage() {
                         <th className="px-3 py-2 text-left">Timestamp</th>
                         <th className="px-3 py-2 text-left">Type</th>
                         <th className="px-3 py-2 text-left">Page / Target</th>
-                        <th className="px-3 py-2 text-left">IP</th>
-                        <th className="px-3 py-2 text-left">Location</th>
+                        <th className="px-3 py-2 text-left">Visitor</th>
+                        <th className="px-3 py-2 text-left">Country</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-200">
                       {paginatedEvents.map((analyticsEvent, index) => (
-                        <tr key={`${analyticsEvent.timestamp}-${analyticsEvent.ip}-${index}`}>
+                        <tr key={`${analyticsEvent.timestamp}-${analyticsEvent.visitorId}-${index}`}>
                           <td className="whitespace-nowrap px-3 py-2">{analyticsEvent.timestamp}</td>
                           <td className="px-3 py-2 capitalize">{analyticsEvent.type}</td>
                           <td className="px-3 py-2">{analyticsEvent.page}</td>
-                          <td className="whitespace-nowrap px-3 py-2">{analyticsEvent.ip}</td>
+                          <td className="whitespace-nowrap px-3 py-2 font-mono text-xs">{analyticsEvent.visitorId}</td>
                           <td className="px-3 py-2">{analyticsEvent.location}</td>
                         </tr>
                       ))}
@@ -949,6 +987,8 @@ export default function AdminPage() {
               </div>
             </div>
           </>
+        ) : activeTab === "content" ? (
+          <ContentEditor />
         ) : activeTab === "blog" ? (
           <div className="grid gap-4 lg:grid-cols-[320px,1fr]">
             <div className="rounded-lg border border-gray-300">

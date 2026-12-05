@@ -5,6 +5,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { LanguageProvider } from "@/contexts/LanguageContext";
 import { ThemeProvider } from "@/contexts/ThemeContext";
+import { SiteContentProvider } from "@/contexts/SiteContentContext";
 import Home from "@/pages/home";
 import BlogPage from "@/pages/blog";
 import BlogEntryPage from "@/pages/blog-entry";
@@ -31,12 +32,14 @@ function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
-        <LanguageProvider>
-          <TooltipProvider>
-            <Toaster />
-            <Router />
-          </TooltipProvider>
-        </LanguageProvider>
+        <SiteContentProvider>
+          <LanguageProvider>
+            <TooltipProvider>
+              <Toaster />
+              <Router />
+            </TooltipProvider>
+          </LanguageProvider>
+        </SiteContentProvider>
       </ThemeProvider>
     </QueryClientProvider>
   );

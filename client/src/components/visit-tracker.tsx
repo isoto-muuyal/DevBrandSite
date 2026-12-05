@@ -28,9 +28,13 @@ function track(url: string, payload: Record<string, string>) {
   });
 }
 
+function isAutomatedBrowser() {
+  return typeof navigator !== "undefined" && navigator.webdriver === true;
+}
+
 export default function VisitTracker() {
   const [location] = useLocation();
-  const isAdminRoute = location.startsWith("/admin");
+  const isAdminRoute = location.startsWith("/admin") || isAutomatedBrowser();
 
   useEffect(() => {
     if (isAdminRoute) return;
@@ -51,6 +55,7 @@ export default function VisitTracker() {
       track("/api/interaction", {
         page: location,
         target: getTargetName(clickable),
+        href: clickable instanceof HTMLAnchorElement ? clickable.href : "",
         ...getTrafficParams(),
       });
     };

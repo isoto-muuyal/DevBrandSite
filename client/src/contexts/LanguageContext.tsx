@@ -1,6 +1,8 @@
-import { createContext, useContext, useState, useEffect, ReactNode } from "react";
+import { createContext, useContext, useState, useEffect, useMemo, ReactNode } from "react";
 import enTranslations from "@/locales/en.json";
 import esTranslations from "@/locales/es.json";
+import { applyLocaleOverrides } from "@shared/site-content";
+import { useSiteContent } from "@/contexts/SiteContentContext";
 
 export type Language = "en" | "es";
 
@@ -12,16 +14,22 @@ interface LanguageContextType {
 
 const LanguageContext = createContext<LanguageContextType | undefined>(undefined);
 
-const translations = {
+export const bundledTranslations = {
   en: enTranslations,
   es: esTranslations,
 };
 
-export function LanguageProvider({ children }: { children: ReactNode }) {
-  const [language, setLanguageState] = useState<Language>(() => {
+/**
+ * `fixedLanguage` pins the language without touching localStorage or <html lang>
+ * (used by the admin live preview).
+ */
+export function LanguageProvider({ children, fixedLanguage }: { children: ReactNode; fixedLanguage?: Language }) {
+  const [storedLanguage, setLanguageState] = useState<Language>(() => {
     const saved = localStorage.getItem("portfolio-language");
     return (saved === "es" ? "es" : "en") as Language;
   });
+  const language = fixedLanguage || storedLanguage;
+  const { locales } = useSiteContent();
 
   const setLanguage = (lang: Language) => {
     setLanguageState(lang);
@@ -29,13 +37,19 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   };
 
   useEffect(() => {
+    if (fixedLanguage) return;
     document.documentElement.lang = language;
-  }, [language]);
+  }, [fixedLanguage, language]);
+
+  const t = useMemo(
+    () => applyLocaleOverrides(bundledTranslations[language], locales[language]),
+    [language, locales],
+  );
 
   const value: LanguageContextType = {
     language,
     setLanguage,
-    t: translations[language],
+    t,
   };
 
   return (

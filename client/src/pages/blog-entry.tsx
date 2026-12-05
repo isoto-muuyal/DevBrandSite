@@ -119,6 +119,7 @@ export default function BlogEntryPage() {
                     href={article.deployedUrl}
                     target="_blank"
                     rel="noopener noreferrer"
+                    data-testid="blog-entry-live"
                     className="inline-flex items-center rounded-lg bg-blue-600 px-4 py-2 font-medium text-white hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600"
                   >
                     <ExternalLink className="mr-2 h-4 w-4" />
@@ -130,6 +131,7 @@ export default function BlogEntryPage() {
                     href={article.githubUrl}
                     target="_blank"
                     rel="noopener noreferrer"
+                    data-testid="blog-entry-github"
                     className="inline-flex items-center rounded-lg border border-gray-300 px-4 py-2 font-medium text-gray-900 hover:bg-gray-50 dark:border-gray-600 dark:text-white dark:hover:bg-gray-800"
                   >
                     <Github className="mr-2 h-4 w-4" />

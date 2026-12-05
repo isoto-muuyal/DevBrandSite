@@ -6,9 +6,19 @@ import path from "path";
 import fs from "fs";
 import { ZodError } from "zod";
 import { adminSecrets } from "./admin-secrets";
-import { classifySource, getAnalyticsReport, getUniqueVisitCount, recordEvent } from "./analytics";
+import {
+  classifySource,
+  getAnalyticsReport,
+  getDashboard,
+  getUniqueVisitCount,
+  isBotUserAgent,
+  parseDashboardRange,
+  recordEvent,
+  sanitizeSessionId,
+} from "./analytics";
 import { sendContactMessageWithMailerSend } from "./mailersend";
 import { insertArticleSchema } from "@shared/schema";
+import { siteContentSchema } from "@shared/site-content";
 import multer from "multer";
 
 function normalizeIp(ip: string) {
@@ -41,6 +51,7 @@ function getClientIp(req: Request): string {
   return "unknown";
 }
 
+// Country only: finer-grained location is unnecessary for aggregate analytics.
 function getLocationFromHeaders(req: Request): string {
   const country =
     req.headers["cf-ipcountry"] ||
@@ -48,17 +59,12 @@ function getLocationFromHeaders(req: Request): string {
     req.headers["cloudfront-viewer-country"] ||
     req.headers["x-appengine-country"];
 
-  const region =
-    req.headers["x-vercel-ip-country-region"] ||
-    req.headers["cloudfront-viewer-country-region"];
+  return typeof country === "string" && country.trim() ? country.trim() : "unknown";
+}
 
-  const city = req.headers["x-vercel-ip-city"] || req.headers["cloudfront-viewer-city"];
-
-  const values = [city, region, country]
-    .filter((value): value is string => typeof value === "string" && value.length > 0)
-    .map((value) => value.trim());
-
-  return values.length > 0 ? values.join(", ") : "unknown";
+function isBotRequest(req: Request): boolean {
+  const userAgent = req.headers["user-agent"];
+  return isBotUserAgent(typeof userAgent === "string" ? userAgent : undefined);
 }
 
 function requireAdmin(req: Request, res: Response): boolean {
@@ -81,6 +87,7 @@ function getTrafficSource(req: Request, params: Record<string, unknown>) {
 function buildBaseEvent(req: Request, page: string, params: Record<string, unknown> = {}) {
   return {
     ip: getClientIp(req),
+    sessionId: sanitizeSessionId(params.sessionId),
     location: getLocationFromHeaders(req),
     page,
     timestamp: new Date().toISOString(),
@@ -144,6 +151,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   app.post("/api/visit", (req, res) => {
+    if (isBotRequest(req)) {
+      return res.status(200).json({ isUnique: false, uniqueVisits: getUniqueVisitCount() });
+    }
+
     const page = typeof req.body?.page === "string" && req.body.page.trim() ? req.body.page.trim() : "/";
     const result = recordEvent({
       ...buildBaseEvent(req, page, req.body || {}),
@@ -154,16 +165,36 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   app.post("/api/interaction", (req, res) => {
+    if (isBotRequest(req)) {
+      return res.status(200).json({ ok: true });
+    }
+
     const page = typeof req.body?.page === "string" && req.body.page.trim() ? req.body.page.trim() : "/";
-    const target = typeof req.body?.target === "string" && req.body.target.trim() ? req.body.target.trim() : "unknown-target";
+    const target = typeof req.body?.target === "string" && req.body.target.trim() ? req.body.target.trim().slice(0, 120) : "unknown-target";
+    const href = typeof req.body?.href === "string" && /^https?:\/\//.test(req.body.href) ? req.body.href.slice(0, 300) : undefined;
 
     recordEvent({
       ...buildBaseEvent(req, `${page} :: ${target}`, req.body || {}),
       type: "interaction",
       target,
+      href,
     });
 
     res.status(200).json({ ok: true });
+  });
+
+  app.get("/api/last-updated", async (_req, res) => {
+    const filePath = path.resolve(process.cwd(), "dist", "last-updated.txt");
+    try {
+      const raw = (await fs.promises.readFile(filePath, "utf8")).trim();
+      const parsed = new Date(raw);
+      res.json({ lastUpdated: Number.isNaN(parsed.getTime()) ? null : parsed.toISOString() });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return res.json({ lastUpdated: null });
+      }
+      res.status(500).json({ lastUpdated: null });
+    }
   });
 
   app.get("/api/visit/summary", (_req, res) => {
@@ -193,6 +224,49 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
 
     res.status(200).json(getAnalyticsReport());
+  });
+
+  app.get("/api/admin/analytics", (req, res) => {
+    if (!requireAdmin(req, res)) {
+      return;
+    }
+
+    try {
+      res.status(200).json(getDashboard(parseDashboardRange(req.query.days)));
+    } catch (error) {
+      console.error("Failed to build analytics dashboard:", error);
+      res.status(500).json({ message: "Failed to build analytics dashboard" });
+    }
+  });
+
+  app.get("/api/site-content", async (_req, res) => {
+    try {
+      const content = await storage.getSiteContent();
+      res.setHeader("Cache-Control", "no-cache");
+      res.status(200).json(content);
+    } catch (error) {
+      console.error("Failed to load site content:", error);
+      res.status(500).json({ message: "Failed to load site content" });
+    }
+  });
+
+  app.put("/api/admin/site-content", async (req, res) => {
+    if (!requireAdmin(req, res)) {
+      return;
+    }
+
+    try {
+      const payload = siteContentSchema.parse(req.body);
+      const saved = await storage.saveSiteContent(payload);
+      res.status(200).json(saved);
+    } catch (error) {
+      if (error instanceof ZodError) {
+        return res.status(400).json({ message: "Invalid site content payload" });
+      }
+
+      console.error("Failed to save site content:", error);
+      res.status(500).json({ message: "Failed to save site content" });
+    }
   });
 
   app.get("/api/admin/blog-entries", async (req, res) => {
@@ -357,6 +431,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const validatedData = insertContactMessageSchema.parse(req.body);
       await sendContactMessageWithMailerSend(validatedData);
       const message = await storage.createContactMessage(validatedData);
+      if (!isBotRequest(req)) {
+        recordEvent({
+          ...buildBaseEvent(req, "/ :: contact-submit", {
+            ...req.query,
+            sessionId: req.body?.analyticsSessionId,
+          }),
+          type: "contact",
+          target: "contact-submit",
+        });
+      }
       res.status(201).json({ message: "Message sent successfully", id: message.id });
     } catch (error) {
       if (error instanceof ZodError) {
@@ -397,11 +481,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return;
       }
 
-      recordEvent({
-        ...buildBaseEvent(req, "/contact :: resume-download", req.query || {}),
-        type: "download",
-        target: "resume-download",
-      });
+      if (!isBotRequest(req)) {
+        recordEvent({
+          ...buildBaseEvent(req, "/contact :: resume-download", req.query || {}),
+          type: "download",
+          target: "resume-download",
+        });
+      }
 
       res.setHeader("Content-Type", resume.contentType);
       res.setHeader("Content-Disposition", `attachment; filename="${resume.filename}"`);

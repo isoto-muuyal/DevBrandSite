@@ -1,10 +1,6 @@
 import { useState, useEffect } from "react";
 import Navigation from "@/components/navigation";
-import HeroSection from "@/components/hero-section";
-import AboutSection from "@/components/about-section";
-import ProjectsSection from "@/components/projects-section";
-import BlogSection from "@/components/blog-section";
-import ContactSection from "@/components/contact-section";
+import HomeSections from "@/components/home-sections";
 import Footer from "@/components/footer";
 
 export default function Home() {
@@ -36,11 +32,7 @@ export default function Home() {
   return (
     <div className="min-h-screen bg-white">
       <Navigation activeSection={activeSection} onSectionClick={setActiveSection} />
-      <HeroSection />
-      <AboutSection />
-      <ProjectsSection />
-      <BlogSection />
-      <ContactSection />
+      <HomeSections />
       <Footer />
     </div>
   );

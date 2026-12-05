@@ -15,6 +15,15 @@ import {
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
+import {
+  DEFAULT_SITE_CONTENT,
+  sanitizeSiteContent,
+  type LocaleValue,
+  type SiteContent,
+  type SiteLanguage,
+} from "@shared/site-content";
+import enLocale from "../client/src/locales/en.json";
+import esLocale from "../client/src/locales/es.json";
 import { randomUUID } from "crypto";
 import fs from "fs";
 import path from "path";
@@ -62,6 +71,8 @@ export interface IStorage {
   saveResume(file: { buffer: Buffer; mimeType: string; originalName: string }): Promise<ResumeInfo>;
   getResume(): Promise<StoredFile | undefined>;
   getResumeInfo(): Promise<ResumeInfo | null>;
+  getSiteContent(): Promise<SiteContent>;
+  saveSiteContent(content: Partial<SiteContent>): Promise<SiteContent>;
 }
 
 function inferContentType(filename: string) {
@@ -106,6 +117,7 @@ export class MemStorage implements IStorage {
   private readonly blogEntriesDir = path.join(this.contentRoot, "blog_entries");
   private readonly blogImagesDir = path.join(this.blogEntriesDir, "img");
   private readonly resumeDir = path.join(this.contentRoot, "resume");
+  private readonly siteContentPath = path.join(this.contentRoot, "site-content.json");
   private readonly bundledBlogEntriesDir = path.join(process.cwd(), "blog_entries");
   private readonly storageBackend = process.env.BLOG_STORAGE_BACKEND === "s3" ? "s3" : "local";
   private readonly s3Bucket = process.env.S3_BUCKET || "";
@@ -769,6 +781,70 @@ export class MemStorage implements IStorage {
 
     return null;
   }
+
+  private s3SiteContentKey() {
+    return `${this.s3Prefix}/site/site-content.json`;
+  }
+
+  async getSiteContent(): Promise<SiteContent> {
+    let raw: string | undefined;
+
+    try {
+      if (this.storageBackend === "s3" && this.s3Client && this.s3Bucket) {
+        if (await this.s3ObjectExists(this.s3SiteContentKey())) {
+          raw = await this.readS3ObjectAsString(this.s3SiteContentKey());
+        }
+      } else if (fs.existsSync(this.siteContentPath)) {
+        raw = fs.readFileSync(this.siteContentPath, "utf8");
+      }
+    } catch (error) {
+      console.error("Failed to read site content, using defaults:", error);
+    }
+
+    if (!raw) {
+      return sanitizeSiteContent(DEFAULT_SITE_CONTENT, BUNDLED_LOCALES);
+    }
+
+    try {
+      return sanitizeSiteContent(JSON.parse(raw) as Partial<SiteContent>, BUNDLED_LOCALES);
+    } catch (error) {
+      console.error("Invalid site content file, using defaults:", error);
+      return sanitizeSiteContent(DEFAULT_SITE_CONTENT, BUNDLED_LOCALES);
+    }
+  }
+
+  async saveSiteContent(content: Partial<SiteContent>): Promise<SiteContent> {
+    const sanitized = sanitizeSiteContent(
+      { ...content, updatedAt: new Date().toISOString() },
+      BUNDLED_LOCALES,
+    );
+    const body = `${JSON.stringify(sanitized, null, 2)}\n`;
+
+    if (this.storageBackend === "s3" && this.s3Client && this.s3Bucket) {
+      await this.s3Client.send(
+        new PutObjectCommand({
+          Bucket: this.s3Bucket,
+          Key: this.s3SiteContentKey(),
+          Body: body,
+          ContentType: "application/json",
+        }),
+      );
+    } else {
+      if (!fs.existsSync(this.contentRoot)) {
+        fs.mkdirSync(this.contentRoot, { recursive: true });
+      }
+      const tempPath = `${this.siteContentPath}.tmp`;
+      fs.writeFileSync(tempPath, body, "utf8");
+      fs.renameSync(tempPath, this.siteContentPath);
+    }
+
+    return sanitized;
+  }
 }
+
+const BUNDLED_LOCALES: Record<SiteLanguage, LocaleValue> = {
+  en: enLocale,
+  es: esLocale,
+};
 
 export const storage = new MemStorage();

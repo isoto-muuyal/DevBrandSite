@@ -6,11 +6,23 @@ type VisitSummary = {
   uniqueVisits: number;
 };
 
+type LastUpdated = {
+  lastUpdated: string | null;
+};
+
 export default function Footer() {
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { data: visitSummary } = useQuery<VisitSummary>({
     queryKey: ["/api/visit/summary"],
   });
+  const { data: lastUpdatedData } = useQuery<LastUpdated>({
+    queryKey: ["/api/last-updated"],
+  });
+  const lastUpdated = lastUpdatedData?.lastUpdated
+    ? new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" }).format(
+        new Date(lastUpdatedData.lastUpdated),
+      )
+    : null;
   
   return (
     <footer className="bg-primary-900 dark:bg-gray-950 text-white py-12">
@@ -62,6 +74,12 @@ export default function Footer() {
           <p className="mt-2 text-sm text-gray-400" data-testid="footer-unique-visits">
             Unique visits: {visitSummary?.uniqueVisits ?? 0}
           </p>
+          {lastUpdated && (
+            <p className="mt-1 text-xs text-gray-500" data-testid="footer-last-updated">
+              {t.footer.lastUpdated}{" "}
+              <time dateTime={lastUpdatedData?.lastUpdated ?? undefined}>{lastUpdated}</time>
+            </p>
+          )}
         </div>
       </div>
     </footer>

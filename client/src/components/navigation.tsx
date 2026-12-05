@@ -1,6 +1,8 @@
 import { useState, useEffect } from "react";
 import { Menu, X } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { useSiteContent } from "@/contexts/SiteContentContext";
+import type { HomeSectionId } from "@shared/site-content";
 import LanguageSelector from "@/components/language-selector";
 import ThemeSwitcher from "@/components/theme-switcher";
 
@@ -12,14 +14,17 @@ interface NavigationProps {
 export default function Navigation({ activeSection, onSectionClick }: NavigationProps) {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const { t } = useLanguage();
+  const { sections } = useSiteContent();
+  const hiddenSections = new Set(sections.filter((section) => !section.visible).map((section) => section.id));
 
+  // "home" scrolls to the hero; "blog" links to /blog and stays visible regardless of the home section.
   const navItems = [
-    { id: "home", label: t.navigation.home },
-    { id: "about", label: t.navigation.about },
-    { id: "projects", label: t.navigation.projects },
-    { id: "blog", label: t.navigation.blog },
-    { id: "contact", label: t.navigation.contact },
-  ];
+    { id: "home", label: t.navigation.home, section: "hero" },
+    { id: "about", label: t.navigation.about, section: "about" },
+    { id: "projects", label: t.navigation.projects, section: "projects" },
+    { id: "blog", label: t.navigation.blog, section: null },
+    { id: "contact", label: t.navigation.contact, section: "contact" },
+  ].filter((item) => !item.section || !hiddenSections.has(item.section as HomeSectionId));
 
   const handleNavClick = (sectionId: string) => {
     onSectionClick(sectionId);

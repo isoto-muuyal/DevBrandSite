@@ -85,6 +85,10 @@ MAILERSEND_API_KEY=your_mailersend_api_key
 FROM_EMAIL=your_verified_sender@domain.com
 TO_EMAIL=where-to-receive-contact-messages@domain.com
 FROM_NAME=Your Name or Company
+ADMIN_USERNAME=admin
+ADMIN_PASSWORD=change-me
+# Optional: fixed salt for anonymized visitor IDs (otherwise generated into data/analytics_salt.txt)
+ANALYTICS_SALT=
 ```
 
 **Note**: For local development, the app uses in-memory storage by default, so a database connection is not required.
@@ -143,7 +147,8 @@ portfolio-website/
 - `npm run dev` - Start development server with hot reload
 - `npm run build` - Build the application for production
 - `npm run start` - Start the production server
-- `npm run type-check` - Run TypeScript type checking
+- `npm run check` - Run TypeScript type checking
+- `npm test` - Run unit tests (Node's built-in test runner via `tsx`, files in `tests/`)
 
 ## 📊 Development Features
 
@@ -158,6 +163,41 @@ Built with shadcn/ui components for consistent, accessible, and customizable UI 
 
 ### API Integration
 The frontend uses TanStack Query for efficient data fetching and caching with the Express.js backend.
+
+## 📈 Analytics
+
+Self-hosted, file-based, no third-party scripts. Code: `server/analytics.ts`, client tracker `client/src/components/visit-tracker.tsx`.
+
+**What is collected** (one JSON line per event in `data/visit_details.log`):
+
+| Event | Trigger | Fields |
+|-------|---------|--------|
+| `visit` | Every route change (except `/admin`) | page, timestamp, referrer (origin + path only), source, session ID |
+| `interaction` | Clicks on links/buttons | target (`data-testid`), href; GitHub and demo links are classified automatically |
+| `download` | `GET /api/resume/download` | `resume-download` |
+| `contact` | Successful `POST /api/contact` | `contact-submit` |
+
+**Privacy**
+- Raw IPs are never stored. Visitors are identified by `visitorId = sha256(salt + ip)` truncated to 16 hex chars. The salt comes from `ANALYTICS_SALT` or is generated once into `data/analytics_salt.txt`. Keep that file with the data volume, because rotating it resets unique-visitor continuity.
+- Sessions use a random UUID kept in `sessionStorage` (per tab, no cookies).
+- Location is reduced to country (from CDN headers, if present). Referrer query strings are dropped.
+- Log lines written before this change (with raw `ip` and city) are rewritten into the anonymized format the first time the server starts.
+
+**Bots**: requests with an empty user agent or a known crawler/tool signature (Googlebot, bingbot, curl, headless browsers, AI crawlers, link-preview bots, and similar) are not recorded. The client also skips tracking when `navigator.webdriver` is set.
+
+**Dashboard**: Admin, then the Analytics tab. Overview with 7/30/90-day ranges covers visitors, sessions, page views, top pages, top blog articles, traffic sources, resume downloads, GitHub/demo clicks, contact conversions, and recent visit paths (`GET /api/admin/analytics?days=7|30|90`). The raw event explorer with custom date filters and CSV export is below it.
+
+**Tracking a new link as GitHub/demo**: give it a `data-testid` containing `github`, or `live`/`demo`/`deployed` as a dash-separated token (for example `project-live-0`). Any link to `github.com` is counted as GitHub automatically.
+
+## 🖊️ Front Page Editor
+
+Admin, then the **Front Page** tab:
+- Reorder or hide home page sections (hero, about, projects, blog, contact). Hidden sections also disappear from the nav menu.
+- Edit every English/Spanish string side by side, with search. Edited fields are highlighted and can be reset to the default.
+- Live preview renders the real section components with the draft. Click "Edit … text" on a section to jump to its fields.
+- **Publish changes** saves to `site-content.json` (in `CONTENT_DATA_DIR`, or S3 under `S3_PREFIX/site/` when `BLOG_STORAGE_BACKEND=s3`).
+
+Only changed strings are stored, as overrides on top of `client/src/locales/*.json`. Code-side locale edits keep working, and new keys show up automatically. Overrides for keys that no longer exist are dropped.
 
 ## 🎨 Customization
 
@@ -249,6 +289,9 @@ docker run -p 5000:5000 \
   -e FROM_EMAIL=your_verified_sender@domain.com \
   -e TO_EMAIL=where-to-receive-contact-messages@domain.com \
   -e FROM_NAME=Your Name or Company \
+  -e ADMIN_USERNAME=admin \
+  -e ADMIN_PASSWORD=change-me \
+  -v "$(pwd)/data:/app/data" \
   portfolio-website
 ```
 
