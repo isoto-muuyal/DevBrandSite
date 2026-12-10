@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 type DashboardRange = 7 | 30 | 90;
 
@@ -15,6 +16,14 @@ type Dashboard = {
     contactSubmissions: number;
     contactConversionRate: number;
   };
+  daily: Array<{
+    date: string;
+    visitors: number;
+    pageViews: number;
+    clicks: number;
+    downloads: number;
+    contacts: number;
+  }>;
   topPages: Array<{ page: string; views: number; visitors: number }>;
   topArticles: Array<{ slug: string; views: number; visitors: number }>;
   sources: Array<{ source: string; sessions: number; visitors: number; pageViews: number }>;
@@ -37,6 +46,51 @@ type Props = {
 };
 
 const RANGES: DashboardRange[] = [7, 30, 90];
+
+const SERIES = [
+  { key: "visitors", name: "Visitors", color: "#2563eb" },
+  { key: "pageViews", name: "Page views", color: "#16a34a" },
+  { key: "clicks", name: "Clicks", color: "#d97706" },
+  { key: "downloads", name: "Resume downloads", color: "#dc2626" },
+  { key: "contacts", name: "Contacts", color: "#7c3aed" },
+] as const;
+
+function ActivityChart({ daily }: { daily: Dashboard["daily"] }) {
+  const hasData = daily.some((row) => row.pageViews > 0 || row.clicks > 0 || row.downloads > 0 || row.contacts > 0);
+
+  return (
+    <div className="rounded-lg border border-gray-300 p-4">
+      <h3 className="mb-3 font-semibold">Activity over time</h3>
+      {!hasData ? (
+        <p className="text-sm text-gray-500">No activity in this range.</p>
+      ) : (
+        <div className="h-64 sm:h-72">
+          <ResponsiveContainer width="100%" height="100%">
+            <LineChart data={daily} margin={{ top: 5, right: 10, left: -20, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" />
+              <XAxis dataKey="date" tick={{ fontSize: 11 }} tickFormatter={(date: string) => date.slice(5)} minTickGap={16} />
+              <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+              <Tooltip />
+              <Legend wrapperStyle={{ fontSize: 12 }} />
+              {SERIES.map((series) => (
+                <Line
+                  key={series.key}
+                  type="monotone"
+                  dataKey={series.key}
+                  name={series.name}
+                  stroke={series.color}
+                  strokeWidth={2}
+                  dot={false}
+                />
+              ))}
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+      <p className="mt-2 text-xs text-gray-500">Days in UTC. Visitors are unique per day.</p>
+    </div>
+  );
+}
 
 function formatDuration(seconds: number) {
   if (seconds < 60) return `${seconds}s`;
@@ -156,6 +210,8 @@ export default function AnalyticsDashboard({ articleTitles, refreshKey }: Props)
             <StatCard label="Contact submissions" value={data.totals.contactSubmissions} />
             <StatCard label="Contact conversion" value={`${data.totals.contactConversionRate}%`} hint="of sessions" />
           </div>
+
+          <ActivityChart daily={data.daily} />
 
           <div className="grid gap-4 md:grid-cols-2">
             <RankedList

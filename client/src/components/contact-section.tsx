@@ -1,49 +1,41 @@
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { insertContactMessageSchema } from "@shared/schema";
+import { QUESTION_MAX_LENGTH, type ContactQuestionInput } from "@shared/comments";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Mail, MapPin, Download, Github, Linkedin } from "lucide-react";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { getTrafficParams } from "@/lib/traffic-source";
-import type { z } from "zod";
 
-type ContactFormData = z.infer<typeof insertContactMessageSchema>;
+type ReplyMode = "anonymous" | "email";
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function ContactSection() {
   const { t } = useLanguage();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-
-  const form = useForm<ContactFormData>({
-    resolver: zodResolver(insertContactMessageSchema),
-    defaultValues: {
-      name: "",
-      email: "",
-      subject: "",
-      message: "",
-    },
-  });
+  const [message, setMessage] = useState("");
+  const [replyMode, setReplyMode] = useState<ReplyMode>("anonymous");
+  const [email, setEmail] = useState("");
+  const [isPublic, setIsPublic] = useState(true);
+  const [website, setWebsite] = useState("");
+  const [formError, setFormError] = useState("");
 
   const contactMutation = useMutation({
-    mutationFn: async (data: ContactFormData) => {
-      return apiRequest("POST", "/api/contact", {
-        ...data,
-        analyticsSessionId: getTrafficParams().sessionId,
-      });
-    },
+    mutationFn: async (data: ContactQuestionInput) => apiRequest("POST", "/api/contact", data),
     onSuccess: () => {
       toast({
         title: t.contact.successTitle,
         description: t.contact.successDescription,
       });
-      form.reset();
+      setMessage("");
+      setEmail("");
+      setFormError("");
+      void queryClient.invalidateQueries({ queryKey: ["/api/comments"] });
     },
     onError: () => {
       toast({
@@ -53,6 +45,30 @@ export default function ContactSection() {
       });
     },
   });
+
+  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmed = message.trim();
+    const trimmedEmail = replyMode === "email" ? email.trim() : "";
+
+    if (trimmed.length < 3) {
+      setFormError(t.contact.questionTooShort);
+      return;
+    }
+    if (replyMode === "email" && !EMAIL_PATTERN.test(trimmedEmail)) {
+      setFormError(t.contact.invalidEmail);
+      return;
+    }
+
+    setFormError("");
+    contactMutation.mutate({
+      message: trimmed,
+      email: trimmedEmail,
+      isPublic,
+      website,
+      analyticsSessionId: getTrafficParams().sessionId,
+    });
+  };
 
   const handleDownloadResume = async () => {
     try {
@@ -86,10 +102,6 @@ export default function ContactSection() {
     }
   };
 
-  const onSubmit = (data: ContactFormData) => {
-    contactMutation.mutate(data);
-  };
-
   return (
     <section id="contact" className="py-20 bg-gradient-to-br from-primary-50 to-blue-50 dark:from-gray-800 dark:to-gray-900">
       <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -113,7 +125,9 @@ export default function ContactSection() {
                 </div>
                 <div>
                   <div className="font-medium text-primary-800 dark:text-blue-400">{t.contact.emailLabel}</div>
-                  <div className="text-gray-600 dark:text-gray-300">israel.soto@muuyal.tech</div>
+                  <a href="mailto:israel.soto@muuyal.tech" className="text-gray-600 hover:text-blue-600 dark:text-gray-300 dark:hover:text-blue-400" data-testid="contact-email-link">
+                    israel.soto@muuyal.tech
+                  </a>
                 </div>
               </div>
               <div className="flex items-center space-x-4" data-testid="contact-linkedin">
@@ -122,7 +136,9 @@ export default function ContactSection() {
                 </div>
                 <div>
                   <div className="font-medium text-primary-800 dark:text-blue-400">{t.contact.linkedinLabel}</div>
-                  <div className="text-gray-600 dark:text-gray-300">linkedin.com/in/israel-soto-923649b8</div>
+                  <a href="https://www.linkedin.com/in/israel-soto-923649b8/" target="_blank" rel="noopener noreferrer" className="text-gray-600 hover:text-blue-600 dark:text-gray-300 dark:hover:text-blue-400" data-testid="contact-linkedin-link">
+                    linkedin.com/in/israel-soto-923649b8
+                  </a>
                 </div>
               </div>
               <div className="flex items-center space-x-4" data-testid="contact-github">
@@ -131,7 +147,9 @@ export default function ContactSection() {
                 </div>
                 <div>
                   <div className="font-medium text-primary-800 dark:text-blue-400">{t.contact.githubLabel}</div>
-                  <div className="text-gray-600 dark:text-gray-300">github.com/isoto-muuyal</div>
+                  <a href="https://github.com/isoto-muuyal" target="_blank" rel="noopener noreferrer" className="text-gray-600 hover:text-blue-600 dark:text-gray-300 dark:hover:text-blue-400" data-testid="contact-github-link">
+                    github.com/isoto-muuyal
+                  </a>
                 </div>
               </div>
               <div className="flex items-center space-x-4" data-testid="contact-location">
@@ -161,95 +179,93 @@ export default function ContactSection() {
           </div>
 
           {/* Contact Form */}
-          <div className="bg-white dark:bg-gray-800 rounded-2xl p-8 shadow-lg border border-gray-200 dark:border-gray-700">
+          <div className="relative bg-white dark:bg-gray-800 rounded-2xl p-8 shadow-lg border border-gray-200 dark:border-gray-700">
             <h3 className="text-2xl font-bold text-primary-800 dark:text-blue-400 mb-6">{t.contact.sendMessageTitle}</h3>
-            <Form {...form}>
-              <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
-                <FormField
-                  control={form.control}
-                  name="name"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t.contact.nameLabel}</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder={t.contact.namePlaceholder}
-                          data-testid="input-name"
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
+            <form onSubmit={onSubmit} className="space-y-5" noValidate>
+              <label className="block">
+                <span className="sr-only">{t.contact.questionLabel}</span>
+                <Textarea
+                  rows={5}
+                  maxLength={QUESTION_MAX_LENGTH}
+                  placeholder={t.contact.questionPlaceholder}
+                  className="resize-none"
+                  value={message}
+                  onChange={(e) => setMessage(e.target.value)}
+                  data-testid="textarea-message"
+                  required
                 />
+              </label>
 
-                <FormField
-                  control={form.control}
-                  name="email"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t.contact.emailLabel}</FormLabel>
-                      <FormControl>
-                        <Input
-                          type="email"
-                          placeholder={t.contact.emailPlaceholder}
-                          data-testid="input-email"
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
+              <fieldset className="space-y-3">
+                <legend className="mb-2 text-sm font-medium text-gray-700 dark:text-gray-300">
+                  {t.contact.replyModeLabel}
+                </legend>
+                <div className="grid grid-cols-2 gap-2">
+                  {(["anonymous", "email"] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => setReplyMode(mode)}
+                      aria-pressed={replyMode === mode}
+                      className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
+                        replyMode === mode
+                          ? "border-blue-600 bg-blue-50 text-blue-700 dark:border-blue-400 dark:bg-blue-900/40 dark:text-blue-300"
+                          : "border-gray-300 text-gray-600 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700"
+                      }`}
+                      data-testid={`contact-reply-${mode}`}
+                    >
+                      {mode === "anonymous" ? t.contact.anonymousOption : t.contact.emailOption}
+                    </button>
+                  ))}
+                </div>
+                {replyMode === "email" ? (
+                  <Input
+                    type="email"
+                    autoComplete="email"
+                    placeholder={t.contact.emailPlaceholder}
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    data-testid="input-email"
+                  />
+                ) : (
+                  <p className="text-xs text-gray-500 dark:text-gray-400">{t.contact.anonymousHint}</p>
+                )}
+              </fieldset>
+
+              <label className="flex items-start gap-2 text-sm text-gray-600 dark:text-gray-300">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 rounded border-gray-300"
+                  checked={isPublic}
+                  onChange={(e) => setIsPublic(e.target.checked)}
+                  data-testid="checkbox-public"
                 />
+                <span>{t.contact.publicConsentLabel}</span>
+              </label>
 
-                <FormField
-                  control={form.control}
-                  name="subject"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t.contact.subjectLabel}</FormLabel>
-                      <FormControl>
-                        <Input
-                          placeholder={t.contact.subjectPlaceholder}
-                          data-testid="input-subject"
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
+              {/* Honeypot: hidden from people, often filled by spam bots. */}
+              <input
+                type="text"
+                name="website"
+                tabIndex={-1}
+                autoComplete="off"
+                value={website}
+                onChange={(e) => setWebsite(e.target.value)}
+                className="absolute -left-[9999px] h-0 w-0 opacity-0"
+                aria-hidden="true"
+              />
 
-                <FormField
-                  control={form.control}
-                  name="message"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t.contact.messageLabel}</FormLabel>
-                      <FormControl>
-                        <Textarea
-                          rows={5}
-                          placeholder={t.contact.messagePlaceholder}
-                          className="resize-none"
-                          data-testid="textarea-message"
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
+              {formError && <p className="text-sm text-red-600">{formError}</p>}
 
-                <Button
-                  type="submit"
-                  className="w-full"
-                  disabled={contactMutation.isPending}
-                  data-testid="button-send-message"
-                >
-                  {contactMutation.isPending ? t.contact.sendingButton : t.contact.sendButton}
-                </Button>
-              </form>
-            </Form>
+              <Button
+                type="submit"
+                className="w-full"
+                disabled={contactMutation.isPending}
+                data-testid="button-send-message"
+              >
+                {contactMutation.isPending ? t.contact.sendingButton : t.contact.sendButton}
+              </Button>
+            </form>
           </div>
         </div>
       </div>

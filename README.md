@@ -185,13 +185,30 @@ Self-hosted, file-based, no third-party scripts. Code: `server/analytics.ts`, cl
 
 **Bots**: requests with an empty user agent or a known crawler/tool signature (Googlebot, bingbot, curl, headless browsers, AI crawlers, link-preview bots, and similar) are not recorded. The client also skips tracking when `navigator.webdriver` is set.
 
-**Dashboard**: Admin, then the Analytics tab. Overview with 7/30/90-day ranges covers visitors, sessions, page views, top pages, top blog articles, traffic sources, resume downloads, GitHub/demo clicks, contact conversions, and recent visit paths (`GET /api/admin/analytics?days=7|30|90`). The raw event explorer with custom date filters and CSV export is below it.
+**Dashboard**: Admin, then the Analytics tab. Overview with 7/30/90-day ranges covers an activity-over-time chart, visitors, sessions, page views, top pages, top blog articles, traffic sources, resume downloads, GitHub/demo clicks, contact conversions, and recent visit paths (`GET /api/admin/analytics?days=7|30|90`). The raw event explorer (custom date filters, source table, event log, CSV export) is below it.
 
 **Tracking a new link as GitHub/demo**: give it a `data-testid` containing `github`, or `live`/`demo`/`deployed` as a dash-separated token (for example `project-live-0`). Any link to `github.com` is counted as GitHub automatically.
+
+**Tracking LinkedIn (and other) traffic**: the LinkedIn mobile app and many in-app browsers strip the referrer, so those visits show up as `direct`. Tag the links you share with `utm_source`, which always wins over the referrer:
+
+- Profile / Featured link: `https://israelsoto.dev/?utm_source=linkedin`
+- A specific post: `https://israelsoto.dev/blog/<slug>?utm_source=linkedin`
+- The same works for other channels: `?utm_source=newsletter`, `?utm_source=x`, and so on.
+
+## 💬 Contact & Visitor Comments
+
+The contact form is a single question box. Visitors choose **Stay anonymous** or **Reply to my email**, plus a checkbox (on by default) to show the question publicly.
+
+- Every question is saved to `comments.json` (`CONTENT_DATA_DIR`, or S3 `S3_PREFIX/site/comments.json`) and emailed through MailerSend. If the email fails, the question is still saved and shows up in admin.
+- Consented questions appear immediately in the **Visitor comments** section at the bottom of the home page. Emails are never shown publicly.
+- Admin, then the **Comments** tab: reply (shown publicly under the question), hide/show, or delete.
+- Spam protection: hidden honeypot field, bot user-agent filter, and 5 submissions per client per hour (in memory, IPs not stored).
+- The section can be reordered or hidden from the Front Page tab like any other section.
 
 ## 🖊️ Front Page Editor
 
 Admin, then the **Front Page** tab:
+- **Header images**: upload or replace the banner, profile photo, and side image. Drag the profile photo on a banner replica (or use the arrow keys or sliders) to set its position and size, and adjust the banner's vertical crop. Uploads use the same image store as blog images.
 - Reorder or hide home page sections (hero, about, projects, blog, contact). Hidden sections also disappear from the nav menu.
 - Edit every English/Spanish string side by side, with search. Edited fields are highlighted and can be reset to the default.
 - Live preview renders the real section components with the draft. Click "Edit … text" on a section to jump to its fields.

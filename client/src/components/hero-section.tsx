@@ -1,7 +1,19 @@
+import type { CSSProperties } from "react";
 import { useLanguage } from "@/contexts/LanguageContext";
+import { useSiteContent } from "@/contexts/SiteContentContext";
+
+/** Desktop banner height in px (sm:h-52); used to reserve space when the photo hangs below it. */
+const BANNER_HEIGHT_PX = 208;
 
 export default function HeroSection() {
   const { t } = useLanguage();
+  const { media } = useSiteContent();
+  const profileBottomOverflow = (media.profileY / 100) * BANNER_HEIGHT_PX + media.profileSize / 2 - BANNER_HEIGHT_PX;
+  const profileStyle = {
+    left: `${media.profileX}%`,
+    top: `${media.profileY}%`,
+    "--profile-size": `${media.profileSize}px`,
+  } as CSSProperties;
   
   const handleViewWork = () => {
     const element = document.getElementById('projects');
@@ -20,19 +32,21 @@ export default function HeroSection() {
   return (
     <section id="home" className="pt-16 min-h-screen flex items-center bg-gradient-to-br from-primary-50 to-blue-50 dark:from-gray-900 dark:to-gray-800">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-20">
-        <div className="relative mb-10">
+        <div className="relative" style={{ marginBottom: Math.max(40, profileBottomOverflow + 16) }}>
           <div className="overflow-hidden rounded-2xl shadow-xl">
             <img
-              src="/images/banner.png"
+              src={media.bannerUrl}
               alt="Banner"
               className="h-40 w-full object-cover sm:h-52"
+              style={{ objectPosition: `50% ${media.bannerFocusY}%` }}
               data-testid="img-banner"
             />
           </div>
           <img
-            src="/images/profile.jpeg"
+            src={media.profileUrl}
             alt="Profile photo"
-            className="absolute left-[-4px] top-4 h-16 w-16 rounded-full border-4 border-white object-cover shadow-lg sm:h-20 sm:w-20"
+            className="absolute h-[calc(var(--profile-size)*0.8)] w-[calc(var(--profile-size)*0.8)] -translate-x-1/2 -translate-y-1/2 rounded-full border-4 border-white object-cover shadow-lg sm:h-[var(--profile-size)] sm:w-[var(--profile-size)]"
+            style={profileStyle}
             data-testid="img-profile"
           />
         </div>
@@ -64,7 +78,7 @@ export default function HeroSection() {
           </div>
           <div className="relative">
             <img
-              src="https://images.unsplash.com/photo-1461749280684-dccba630e2f6?ixlib=rb-4.0.3&ixid=MnwxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8&auto=format&fit=crop&w=800&h=600"
+              src={media.sideImageUrl}
               alt={t.hero.imageAlt}
               className="rounded-2xl shadow-2xl w-full h-auto"
               data-testid="img-hero"

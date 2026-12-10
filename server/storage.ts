@@ -2,9 +2,7 @@ import {
   blogEntryFileSchema,
   type Article,
   type BlogEntryFile,
-  type ContactMessage,
   type InsertArticle,
-  type InsertContactMessage,
   type InsertProject,
   type Project,
 } from "@shared/schema";
@@ -20,8 +18,10 @@ import {
   sanitizeSiteContent,
   type LocaleValue,
   type SiteContent,
+  type SiteContentInput,
   type SiteLanguage,
 } from "@shared/site-content";
+import { applyCommentUpdate, type CommentUpdate, type VisitorComment } from "@shared/comments";
 import enLocale from "../client/src/locales/en.json";
 import esLocale from "../client/src/locales/es.json";
 import { randomUUID } from "crypto";
@@ -56,8 +56,10 @@ export interface IStorage {
   getProject(id: string): Promise<Project | undefined>;
   createProject(project: InsertProject): Promise<Project>;
 
-  createContactMessage(message: InsertContactMessage): Promise<ContactMessage>;
-  getContactMessages(): Promise<ContactMessage[]>;
+  createComment(comment: Omit<VisitorComment, "id" | "createdAt" | "hidden">): Promise<VisitorComment>;
+  getComments(): Promise<VisitorComment[]>;
+  updateComment(id: string, update: CommentUpdate): Promise<VisitorComment | undefined>;
+  deleteComment(id: string): Promise<boolean>;
 
   getArticles(): Promise<Article[]>;
   getPublishedArticles(): Promise<Article[]>;
@@ -72,7 +74,7 @@ export interface IStorage {
   getResume(): Promise<StoredFile | undefined>;
   getResumeInfo(): Promise<ResumeInfo | null>;
   getSiteContent(): Promise<SiteContent>;
-  saveSiteContent(content: Partial<SiteContent>): Promise<SiteContent>;
+  saveSiteContent(content: SiteContentInput): Promise<SiteContent>;
 }
 
 function inferContentType(filename: string) {
@@ -107,7 +109,6 @@ function streamToBuffer(stream: NodeJS.ReadableStream): Promise<Buffer> {
 
 export class MemStorage implements IStorage {
   private projects = new Map<string, Project>();
-  private contactMessages = new Map<string, ContactMessage>();
   private articles = new Map<string, Article>();
   private articleFiles = new Map<string, string>();
   private initialization: Promise<void> | null = null;
@@ -118,6 +119,7 @@ export class MemStorage implements IStorage {
   private readonly blogImagesDir = path.join(this.blogEntriesDir, "img");
   private readonly resumeDir = path.join(this.contentRoot, "resume");
   private readonly siteContentPath = path.join(this.contentRoot, "site-content.json");
+  private readonly commentsPath = path.join(this.contentRoot, "comments.json");
   private readonly bundledBlogEntriesDir = path.join(process.cwd(), "blog_entries");
   private readonly storageBackend = process.env.BLOG_STORAGE_BACKEND === "s3" ? "s3" : "local";
   private readonly s3Bucket = process.env.S3_BUCKET || "";
@@ -540,19 +542,91 @@ export class MemStorage implements IStorage {
     return project;
   }
 
-  async createContactMessage(insertMessage: InsertContactMessage) {
-    const id = randomUUID();
-    const message: ContactMessage = {
-      ...insertMessage,
-      id,
-      createdAt: new Date(),
-    };
-    this.contactMessages.set(id, message);
-    return message;
+  private commentsWriteQueue: Promise<unknown> = Promise.resolve();
+
+  private s3CommentsKey() {
+    return `${this.s3Prefix}/site/comments.json`;
   }
 
-  async getContactMessages() {
-    return Array.from(this.contactMessages.values());
+  private async readComments(): Promise<VisitorComment[]> {
+    let raw: string | undefined;
+    if (this.storageBackend === "s3" && this.s3Client && this.s3Bucket) {
+      if (await this.s3ObjectExists(this.s3CommentsKey())) {
+        raw = await this.readS3ObjectAsString(this.s3CommentsKey());
+      }
+    } else if (fs.existsSync(this.commentsPath)) {
+      raw = fs.readFileSync(this.commentsPath, "utf8");
+    }
+
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as VisitorComment[]) : [];
+  }
+
+  private async writeComments(comments: VisitorComment[]) {
+    const body = `${JSON.stringify(comments, null, 2)}\n`;
+    if (this.storageBackend === "s3" && this.s3Client && this.s3Bucket) {
+      await this.s3Client.send(
+        new PutObjectCommand({
+          Bucket: this.s3Bucket,
+          Key: this.s3CommentsKey(),
+          Body: body,
+          ContentType: "application/json",
+        }),
+      );
+      return;
+    }
+
+    if (!fs.existsSync(this.contentRoot)) {
+      fs.mkdirSync(this.contentRoot, { recursive: true });
+    }
+    const tempPath = `${this.commentsPath}.tmp`;
+    fs.writeFileSync(tempPath, body, "utf8");
+    fs.renameSync(tempPath, this.commentsPath);
+  }
+
+  /** Serializes read-modify-write cycles so concurrent submissions don't overwrite each other. */
+  private mutateComments<T>(mutate: (comments: VisitorComment[]) => { comments: VisitorComment[]; result: T }) {
+    const run = this.commentsWriteQueue.then(async () => {
+      const { comments, result } = mutate(await this.readComments());
+      await this.writeComments(comments);
+      return result;
+    });
+    this.commentsWriteQueue = run.catch(() => undefined);
+    return run;
+  }
+
+  async createComment(input: Omit<VisitorComment, "id" | "createdAt" | "hidden">) {
+    const comment: VisitorComment = {
+      ...input,
+      id: randomUUID(),
+      hidden: false,
+      createdAt: new Date().toISOString(),
+    };
+    return this.mutateComments((comments) => ({ comments: [...comments, comment], result: comment }));
+  }
+
+  async getComments() {
+    return this.readComments();
+  }
+
+  async updateComment(id: string, update: CommentUpdate) {
+    return this.mutateComments((comments) => {
+      let updated: VisitorComment | undefined;
+      const next = comments.map((comment) => {
+        if (comment.id !== id) return comment;
+        updated = applyCommentUpdate(comment, update);
+        return updated;
+      });
+      return { comments: next, result: updated };
+    });
+  }
+
+  async deleteComment(id: string) {
+    return this.mutateComments((comments) => {
+      const next = comments.filter((comment) => comment.id !== id);
+      return { comments: next, result: next.length !== comments.length };
+    });
   }
 
   async getArticles() {
@@ -806,14 +880,14 @@ export class MemStorage implements IStorage {
     }
 
     try {
-      return sanitizeSiteContent(JSON.parse(raw) as Partial<SiteContent>, BUNDLED_LOCALES);
+      return sanitizeSiteContent(JSON.parse(raw) as SiteContentInput, BUNDLED_LOCALES);
     } catch (error) {
       console.error("Invalid site content file, using defaults:", error);
       return sanitizeSiteContent(DEFAULT_SITE_CONTENT, BUNDLED_LOCALES);
     }
   }
 
-  async saveSiteContent(content: Partial<SiteContent>): Promise<SiteContent> {
+  async saveSiteContent(content: SiteContentInput): Promise<SiteContent> {
     const sanitized = sanitizeSiteContent(
       { ...content, updatedAt: new Date().toISOString() },
       BUNDLED_LOCALES,

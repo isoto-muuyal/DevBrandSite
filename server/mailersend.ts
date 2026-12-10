@@ -1,4 +1,4 @@
-import type { InsertContactMessage } from "@shared/schema";
+import type { ContactQuestion } from "@shared/comments";
 
 const MAILERSEND_API_URL = "https://api.mailersend.com/v1/email";
 
@@ -19,11 +19,13 @@ function escapeHtml(text: string): string {
     .replace(/'/g, "&#39;");
 }
 
-export async function sendContactMessageWithMailerSend(data: InsertContactMessage): Promise<void> {
+export async function sendContactMessageWithMailerSend(data: ContactQuestion): Promise<void> {
   const apiKey = getRequiredEnv("MAILERSEND_API_KEY");
   const fromEmail = getRequiredEnv("FROM_EMAIL");
   const toEmail = getRequiredEnv("TO_EMAIL");
   const fromName = process.env.FROM_NAME?.trim() || "Website Contact";
+  const sender = data.email || "Anonymous";
+  const visibility = data.isPublic ? "Published as a visitor comment" : "Private (not published)";
 
   const payload = {
     from: {
@@ -31,27 +33,20 @@ export async function sendContactMessageWithMailerSend(data: InsertContactMessag
       name: fromName,
     },
     to: [{ email: toEmail }],
-    reply_to: {
-      email: data.email,
-      name: data.name,
-    },
-    subject: `[Contact Form] ${data.subject}`,
+    ...(data.email ? { reply_to: { email: data.email } } : {}),
+    subject: `[Website question] from ${sender}`,
     text: [
-      "New message from the contact form:",
+      "New question from the website:",
       "",
-      `Name: ${data.name}`,
-      `Email: ${data.email}`,
-      `Subject: ${data.subject}`,
+      `From: ${sender}`,
+      `Visibility: ${visibility}`,
       "",
-      "Message:",
       data.message,
     ].join("\n"),
     html: `
-      <h2>New message from the contact form</h2>
-      <p><strong>Name:</strong> ${escapeHtml(data.name)}</p>
-      <p><strong>Email:</strong> ${escapeHtml(data.email)}</p>
-      <p><strong>Subject:</strong> ${escapeHtml(data.subject)}</p>
-      <p><strong>Message:</strong></p>
+      <h2>New question from the website</h2>
+      <p><strong>From:</strong> ${escapeHtml(sender)}</p>
+      <p><strong>Visibility:</strong> ${escapeHtml(visibility)}</p>
       <p>${escapeHtml(data.message).replace(/\n/g, "<br>")}</p>
     `,
   };

@@ -8,7 +8,7 @@ import { z } from "zod";
  * keep showing up and unchanged keys follow future code updates.
  */
 
-export const HOME_SECTION_IDS = ["hero", "about", "projects", "blog", "contact"] as const;
+export const HOME_SECTION_IDS = ["hero", "about", "projects", "blog", "contact", "comments"] as const;
 export type HomeSectionId = (typeof HOME_SECTION_IDS)[number];
 
 export const SITE_LANGUAGES = ["en", "es"] as const;
@@ -17,11 +17,31 @@ export type SiteLanguage = (typeof SITE_LANGUAGES)[number];
 export type HomeSection = { id: HomeSectionId; visible: boolean };
 export type LocaleOverrides = Record<string, string>;
 
+/**
+ * Hero header images. Profile position is the photo's center as a percentage of the
+ * banner box (x: 0-100 left to right, y: 0-130 top to below the banner's bottom edge).
+ */
+export type HeroMedia = {
+  bannerUrl: string;
+  /** Vertical crop focus of the banner (CSS object-position Y, 0 = top, 100 = bottom). */
+  bannerFocusY: number;
+  profileUrl: string;
+  profileX: number;
+  profileY: number;
+  /** Profile photo diameter in px on desktop (80% on mobile). */
+  profileSize: number;
+  sideImageUrl: string;
+};
+
 export type SiteContent = {
   sections: HomeSection[];
   locales: Record<SiteLanguage, LocaleOverrides>;
+  media: HeroMedia;
   updatedAt?: string;
 };
+
+/** Stored or submitted content before normalization (media fields may be partial). */
+export type SiteContentInput = Omit<Partial<SiteContent>, "media"> & { media?: Partial<HeroMedia> };
 
 export type LocaleValue = string | number | boolean | null | LocaleValue[] | { [key: string]: LocaleValue };
 
@@ -29,17 +49,77 @@ const overridesSchema = z
   .record(z.string().max(200), z.string().max(5000))
   .refine((value) => Object.keys(value).length <= 2000, "Too many overrides");
 
+export const MEDIA_LIMITS = {
+  bannerFocusY: { min: 0, max: 100 },
+  profileX: { min: 0, max: 100 },
+  profileY: { min: 0, max: 130 },
+  profileSize: { min: 48, max: 160 },
+} as const;
+
+/** Same-origin paths (e.g. uploaded "/content/...") or absolute https URLs only. */
+export function isSafeImageUrl(value: string): boolean {
+  return (value.startsWith("/") && !value.startsWith("//")) || /^https:\/\/[^\s"'<>]+$/.test(value);
+}
+
+const imageUrlSchema = z.string().max(500).refine(isSafeImageUrl, "Invalid image URL");
+
+export const heroMediaSchema = z.object({
+  bannerUrl: imageUrlSchema,
+  bannerFocusY: z.number().finite(),
+  profileUrl: imageUrlSchema,
+  profileX: z.number().finite(),
+  profileY: z.number().finite(),
+  profileSize: z.number().finite(),
+  sideImageUrl: imageUrlSchema,
+});
+
 export const siteContentSchema = z.object({
   sections: z
     .array(z.object({ id: z.enum(HOME_SECTION_IDS), visible: z.boolean() }))
     .max(HOME_SECTION_IDS.length),
   locales: z.object({ en: overridesSchema, es: overridesSchema }),
+  media: heroMediaSchema.partial().optional(),
 });
+
+export const DEFAULT_HERO_MEDIA: HeroMedia = {
+  bannerUrl: "/images/banner.png",
+  bannerFocusY: 50,
+  profileUrl: "/images/profile.jpeg",
+  profileX: 3,
+  profileY: 30,
+  profileSize: 80,
+  sideImageUrl:
+    "https://images.unsplash.com/photo-1461749280684-dccba630e2f6?ixlib=rb-4.0.3&ixid=MnwxMjA3fDB8MHxwaG90by1wYWdlfHx8fGVufDB8fHx8&auto=format&fit=crop&w=800&h=600",
+};
 
 export const DEFAULT_SITE_CONTENT: SiteContent = {
   sections: HOME_SECTION_IDS.map((id) => ({ id, visible: true })),
   locales: { en: {}, es: {} },
+  media: DEFAULT_HERO_MEDIA,
 };
+
+function clamp(value: unknown, limits: { min: number; max: number }, fallback: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.round(Math.min(limits.max, Math.max(limits.min, value)) * 10) / 10;
+}
+
+function safeUrl(value: unknown, fallback: string): string {
+  return typeof value === "string" && value.length <= 500 && isSafeImageUrl(value) ? value : fallback;
+}
+
+/** Fill missing fields with defaults, clamp numbers, and reject unsafe URLs. */
+export function normalizeHeroMedia(input: Partial<HeroMedia> | undefined): HeroMedia {
+  const d = DEFAULT_HERO_MEDIA;
+  return {
+    bannerUrl: safeUrl(input?.bannerUrl, d.bannerUrl),
+    bannerFocusY: clamp(input?.bannerFocusY, MEDIA_LIMITS.bannerFocusY, d.bannerFocusY),
+    profileUrl: safeUrl(input?.profileUrl, d.profileUrl),
+    profileX: clamp(input?.profileX, MEDIA_LIMITS.profileX, d.profileX),
+    profileY: clamp(input?.profileY, MEDIA_LIMITS.profileY, d.profileY),
+    profileSize: clamp(input?.profileSize, MEDIA_LIMITS.profileSize, d.profileSize),
+    sideImageUrl: safeUrl(input?.sideImageUrl, d.sideImageUrl),
+  };
+}
 
 /** Dedupe, drop unknown ids, and append any section missing from the saved order. */
 export function normalizeSections(sections: ReadonlyArray<Partial<HomeSection>> | undefined): HomeSection[] {
@@ -118,7 +198,7 @@ export function diffLocale(base: LocaleValue, edited: Record<string, string>): L
 
 /** Normalize untrusted/stored content against the bundled locales. */
 export function sanitizeSiteContent(
-  input: Partial<SiteContent> | undefined,
+  input: SiteContentInput | undefined,
   baseLocales: Record<SiteLanguage, LocaleValue>,
 ): SiteContent {
   const locales = {} as Record<SiteLanguage, LocaleOverrides>;
@@ -127,7 +207,11 @@ export function sanitizeSiteContent(
     locales[language] = raw && typeof raw === "object" ? diffLocale(baseLocales[language], raw) : {};
   }
 
-  const content: SiteContent = { sections: normalizeSections(input?.sections), locales };
+  const content: SiteContent = {
+    sections: normalizeSections(input?.sections),
+    locales,
+    media: normalizeHeroMedia(input?.media),
+  };
   if (input?.updatedAt) content.updatedAt = input.updatedAt;
   return content;
 }

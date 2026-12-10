@@ -1,9 +1,10 @@
 import { type ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { type Article } from "@shared/schema";
 import { apiRequest } from "@/lib/queryClient";
+import { uploadAdminImage } from "@/lib/admin-upload";
 import AnalyticsDashboard from "@/components/admin/analytics-dashboard";
 import ContentEditor from "@/components/admin/content-editor";
+import CommentsAdmin from "@/components/admin/comments-admin";
 
 type AnalyticsEvent = {
   type: "visit" | "interaction" | "download" | "contact";
@@ -137,11 +138,10 @@ export default function AdminPage() {
   const [uploadingCoverImage, setUploadingCoverImage] = useState(false);
   const [uploadingResume, setUploadingResume] = useState(false);
   const [saveMessage, setSaveMessage] = useState("");
-  const [activeTab, setActiveTab] = useState<"analytics" | "content" | "blog" | "resume">("analytics");
+  const [activeTab, setActiveTab] = useState<"analytics" | "content" | "comments" | "blog" | "resume">("analytics");
   const [dashboardRefreshKey, setDashboardRefreshKey] = useState(0);
   const [pageSize, setPageSize] = useState(20);
   const [currentPage, setCurrentPage] = useState(1);
-  const [chartGranularity, setChartGranularity] = useState<"day" | "week">("day");
   const [filterMode, setFilterMode] = useState<FilterMode>("day");
   const [filterDay, setFilterDay] = useState(() => getDayKey(new Date()));
   const [filterWeek, setFilterWeek] = useState(() => getWeekKey(new Date()));
@@ -231,50 +231,12 @@ export default function AdminPage() {
       .sort((a, b) => b.visits - a.visits);
   }, [filteredEvents]);
 
-  const chartData = useMemo(() => {
-    const getKey = chartGranularity === "day" ? getDayKey : getWeekKey;
-    const buckets = new Map<
-      string,
-      { uniqueIps: Set<string>; pageVisits: number; clicks: number; downloads: number }
-    >();
-
-    for (const event of filteredEvents) {
-      const date = new Date(event.timestamp);
-      if (Number.isNaN(date.getTime())) continue;
-
-      const key = getKey(date);
-      if (!buckets.has(key)) {
-        buckets.set(key, { uniqueIps: new Set(), pageVisits: 0, clicks: 0, downloads: 0 });
-      }
-      const bucket = buckets.get(key)!;
-
-      if (event.type === "visit") {
-        bucket.uniqueIps.add(event.visitorId);
-        bucket.pageVisits += 1;
-      } else if (event.type === "interaction") {
-        bucket.clicks += 1;
-      } else if (event.type === "download") {
-        bucket.downloads += 1;
-      }
-    }
-
-    return Array.from(buckets.entries())
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([key, bucket]) => ({
-        date: key,
-        "Unique Visits": bucket.uniqueIps.size,
-        "Page Visits": bucket.pageVisits,
-        Clicks: bucket.clicks,
-        Downloads: bucket.downloads,
-      }));
-  }, [filteredEvents, chartGranularity]);
-
   const onExportCsv = () => {
     if (events.length === 0) {
       return;
     }
 
-    const headers = ["Timestamp", "Type", "Page/Target", "Visitor", "Session", "Country", "Source"];
+    const headers = ["Timestamp", "Type", "Page/Target", "Visitor", "Session", "Country", "Source", "Referrer"];
     const escapeCsvValue = (value: string) => `"${value.replace(/"/g, '""')}"`;
     const rows = events.map((event) =>
       [
@@ -285,6 +247,7 @@ export default function AdminPage() {
         event.sessionId || "",
         event.location,
         event.source || "direct",
+        event.referrer || "",
       ]
         .map(escapeCsvValue)
         .join(","),
@@ -468,21 +431,7 @@ export default function AdminPage() {
     setError("");
 
     try {
-      const formData = new FormData();
-      formData.append("image", file);
-
-      const response = await fetch("/api/admin/blog-images", {
-        method: "POST",
-        body: formData,
-        credentials: "include",
-      });
-
-      if (!response.ok) {
-        const message = await response.text();
-        throw new Error(message || "Failed to upload image");
-      }
-
-      const data = (await response.json()) as { path: string; alt: string };
+      const data = await uploadAdminImage(file);
       const imageMarkup = `![${data.alt}](${data.path})`;
       const textarea = contentTextareaRef.current;
 
@@ -519,21 +468,7 @@ export default function AdminPage() {
     setError("");
 
     try {
-      const formData = new FormData();
-      formData.append("image", file);
-
-      const response = await fetch("/api/admin/blog-images", {
-        method: "POST",
-        body: formData,
-        credentials: "include",
-      });
-
-      if (!response.ok) {
-        const message = await response.text();
-        throw new Error(message || "Failed to upload cover image");
-      }
-
-      const data = (await response.json()) as { path: string };
+      const data = await uploadAdminImage(file);
       setDraft({ ...draft, imageUrl: data.path });
       setSaveMessage("Cover image uploaded.");
     } catch (err) {
@@ -683,6 +618,15 @@ export default function AdminPage() {
           </button>
           <button
             className={`rounded-lg px-4 py-2 text-sm font-medium ${
+              activeTab === "comments" ? "bg-blue-600 text-white" : "border border-gray-300 hover:bg-gray-100"
+            }`}
+            onClick={() => setActiveTab("comments")}
+            type="button"
+          >
+            Comments
+          </button>
+          <button
+            className={`rounded-lg px-4 py-2 text-sm font-medium ${
               activeTab === "blog" ? "bg-blue-600 text-white" : "border border-gray-300 hover:bg-gray-100"
             }`}
             onClick={() => setActiveTab("blog")}
@@ -804,45 +748,6 @@ export default function AdminPage() {
             </div>
 
             <div className="rounded-lg border border-gray-300 p-4">
-              <div className="mb-3 flex items-center justify-between">
-                <h2 className="text-lg font-semibold">Activity Over Time</h2>
-                <div className="flex gap-1 rounded border border-gray-300 p-0.5 text-sm">
-                  <button
-                    className={`rounded px-3 py-1 ${chartGranularity === "day" ? "bg-blue-600 text-white" : "hover:bg-gray-100"}`}
-                    onClick={() => setChartGranularity("day")}
-                    type="button"
-                  >
-                    Day
-                  </button>
-                  <button
-                    className={`rounded px-3 py-1 ${chartGranularity === "week" ? "bg-blue-600 text-white" : "hover:bg-gray-100"}`}
-                    onClick={() => setChartGranularity("week")}
-                    type="button"
-                  >
-                    Week
-                  </button>
-                </div>
-              </div>
-              {chartData.length === 0 ? (
-                <p className="text-sm text-gray-500">No events yet.</p>
-              ) : (
-                <ResponsiveContainer width="100%" height={300}>
-                  <LineChart data={chartData}>
-                    <CartesianGrid strokeDasharray="3 3" />
-                    <XAxis dataKey="date" tick={{ fontSize: 12 }} />
-                    <YAxis allowDecimals={false} tick={{ fontSize: 12 }} />
-                    <Tooltip />
-                    <Legend />
-                    <Line type="monotone" dataKey="Unique Visits" stroke="#2563eb" strokeWidth={2} dot={false} />
-                    <Line type="monotone" dataKey="Page Visits" stroke="#16a34a" strokeWidth={2} dot={false} />
-                    <Line type="monotone" dataKey="Clicks" stroke="#d97706" strokeWidth={2} dot={false} />
-                    <Line type="monotone" dataKey="Downloads" stroke="#dc2626" strokeWidth={2} dot={false} />
-                  </LineChart>
-                </ResponsiveContainer>
-              )}
-            </div>
-
-            <div className="rounded-lg border border-gray-300 p-4">
               <h2 className="mb-3 text-lg font-semibold">Traffic Sources &amp; Conversion</h2>
               {sourceStats.length === 0 ? (
                 <p className="text-sm text-gray-500">No visit data for this period.</p>
@@ -938,6 +843,7 @@ export default function AdminPage() {
                         <th className="px-3 py-2 text-left">Timestamp</th>
                         <th className="px-3 py-2 text-left">Type</th>
                         <th className="px-3 py-2 text-left">Page / Target</th>
+                        <th className="px-3 py-2 text-left">Source</th>
                         <th className="px-3 py-2 text-left">Visitor</th>
                         <th className="px-3 py-2 text-left">Country</th>
                       </tr>
@@ -948,6 +854,9 @@ export default function AdminPage() {
                           <td className="whitespace-nowrap px-3 py-2">{analyticsEvent.timestamp}</td>
                           <td className="px-3 py-2 capitalize">{analyticsEvent.type}</td>
                           <td className="px-3 py-2">{analyticsEvent.page}</td>
+                          <td className="px-3 py-2" title={analyticsEvent.referrer || "No referrer"}>
+                            {analyticsEvent.source || "direct"}
+                          </td>
                           <td className="whitespace-nowrap px-3 py-2 font-mono text-xs">{analyticsEvent.visitorId}</td>
                           <td className="px-3 py-2">{analyticsEvent.location}</td>
                         </tr>
@@ -989,6 +898,8 @@ export default function AdminPage() {
           </>
         ) : activeTab === "content" ? (
           <ContentEditor />
+        ) : activeTab === "comments" ? (
+          <CommentsAdmin refreshKey={dashboardRefreshKey} />
         ) : activeTab === "blog" ? (
           <div className="grid gap-4 lg:grid-cols-[320px,1fr]">
             <div className="rounded-lg border border-gray-300">

@@ -4,6 +4,7 @@ import {
   DEFAULT_SITE_CONTENT,
   SITE_LANGUAGES,
   flattenLocale,
+  normalizeHeroMedia,
   normalizeSections,
   type HomeSectionId,
   type SiteContent,
@@ -13,6 +14,7 @@ import { SiteContentProvider } from "@/contexts/SiteContentContext";
 import { LanguageProvider, bundledTranslations } from "@/contexts/LanguageContext";
 import HomeSections from "@/components/home-sections";
 import Footer from "@/components/footer";
+import HeroMediaEditor from "@/components/admin/hero-media-editor";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 
 const SECTION_LABELS: Record<HomeSectionId, string> = {
@@ -21,6 +23,7 @@ const SECTION_LABELS: Record<HomeSectionId, string> = {
   projects: "Projects",
   blog: "Blog",
   contact: "Contact",
+  comments: "Visitor comments",
 };
 
 const LANGUAGE_LABELS: Record<SiteLanguage, string> = { en: "English", es: "Español" };
@@ -35,7 +38,7 @@ const TEXT_GROUPS = Array.from(
 );
 
 function serialize(content: SiteContent) {
-  return JSON.stringify({ sections: content.sections, locales: content.locales });
+  return JSON.stringify({ sections: content.sections, locales: content.locales, media: content.media });
 }
 
 function PreviewFrame({
@@ -88,7 +91,11 @@ export default function ContentEditor() {
         const res = await fetch("/api/site-content", { credentials: "include", cache: "no-store" });
         if (!res.ok) throw new Error((await res.text()) || "Failed to load site content");
         const content = (await res.json()) as SiteContent;
-        const normalized = { ...content, sections: normalizeSections(content.sections) };
+        const normalized = {
+          ...content,
+          sections: normalizeSections(content.sections),
+          media: normalizeHeroMedia(content.media),
+        };
         if (!cancelled) {
           setSaved(normalized);
           setDraft(normalized);
@@ -166,6 +173,7 @@ export default function ContentEditor() {
       const res = await apiRequest("PUT", "/api/admin/site-content", {
         sections: draft.sections,
         locales: draft.locales,
+        media: draft.media,
       });
       const content = (await res.json()) as SiteContent;
       setSaved(content);
@@ -216,6 +224,12 @@ export default function ContentEditor() {
         {message && (
           <p className={`text-sm ${message.kind === "ok" ? "text-green-600" : "text-red-600"}`}>{message.text}</p>
         )}
+
+        <HeroMediaEditor
+          value={draft.media}
+          onChange={(media) => setDraft((current) => ({ ...current, media }))}
+          onError={(text) => setMessage({ kind: "error", text })}
+        />
 
         <div className="rounded-lg border border-gray-300 p-4">
           <h2 className="mb-1 font-semibold">Front page sections</h2>

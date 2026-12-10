@@ -6,6 +6,7 @@ import AboutSection from "@/components/about-section";
 import ProjectsSection from "@/components/projects-section";
 import BlogSection from "@/components/blog-section";
 import ContactSection from "@/components/contact-section";
+import VisitorCommentsSection from "@/components/visitor-comments-section";
 
 export const HOME_SECTION_COMPONENTS: Record<HomeSectionId, ComponentType> = {
   hero: HeroSection,
@@ -13,6 +14,7 @@ export const HOME_SECTION_COMPONENTS: Record<HomeSectionId, ComponentType> = {
   projects: ProjectsSection,
   blog: BlogSection,
   contact: ContactSection,
+  comments: VisitorCommentsSection,
 };
 
 type HomeSectionsProps = {

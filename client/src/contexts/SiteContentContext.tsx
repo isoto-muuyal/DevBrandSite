@@ -1,6 +1,11 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { DEFAULT_SITE_CONTENT, normalizeSections, type SiteContent } from "@shared/site-content";
+import {
+  DEFAULT_SITE_CONTENT,
+  normalizeHeroMedia,
+  normalizeSections,
+  type SiteContent,
+} from "@shared/site-content";
 
 const SiteContentContext = createContext<SiteContent>(DEFAULT_SITE_CONTENT);
 
@@ -16,7 +21,11 @@ export function SiteContentProvider({ children, override }: { children: ReactNod
   });
 
   const source = override || data || DEFAULT_SITE_CONTENT;
-  const value: SiteContent = { ...source, sections: normalizeSections(source.sections) };
+  const value: SiteContent = {
+    ...source,
+    sections: normalizeSections(source.sections),
+    media: normalizeHeroMedia(source.media),
+  };
 
   return <SiteContentContext.Provider value={value}>{children}</SiteContentContext.Provider>;
 }

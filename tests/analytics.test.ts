@@ -212,6 +212,21 @@ describe("buildDashboard", () => {
     assert.equal(session.durationSeconds, 5 * 60);
   });
 
+  test("daily series is zero-filled and counts per UTC day", () => {
+    assert.equal(dashboard.daily.length, 8);
+    assert.equal(dashboard.daily[0].date, "2026-03-24");
+    assert.equal(dashboard.daily[dashboard.daily.length - 1].date, "2026-03-31");
+    assert.deepEqual(dashboard.daily[dashboard.daily.length - 1], {
+      date: "2026-03-31",
+      visitors: 3,
+      pageViews: 6,
+      clicks: 2,
+      downloads: 1,
+      contacts: 1,
+    });
+    assert.equal(dashboard.daily.slice(0, -1).every((row) => row.pageViews === 0), true);
+  });
+
   test("range filtering", () => {
     const wide = buildDashboard(events, 90, now);
     assert.equal(wide.totals.visitors, 4);

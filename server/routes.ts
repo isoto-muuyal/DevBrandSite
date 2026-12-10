@@ -1,7 +1,7 @@
 import type { Express, Request, Response } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
-import { insertContactMessageSchema } from "@shared/schema";
+import { commentUpdateSchema, contactQuestionSchema, toPublicComments } from "@shared/comments";
 import path from "path";
 import fs from "fs";
 import { ZodError } from "zod";
@@ -93,6 +93,25 @@ function buildBaseEvent(req: Request, page: string, params: Record<string, unkno
     timestamp: new Date().toISOString(),
     ...getTrafficSource(req, params),
   };
+}
+
+// Contact form throttle: per client, in memory only (IPs are never persisted).
+const CONTACT_LIMIT = 5;
+const CONTACT_WINDOW_MS = 60 * 60 * 1000;
+const contactAttempts = new Map<string, number[]>();
+
+function isContactRateLimited(clientKey: string, now = Date.now()): boolean {
+  const recent = (contactAttempts.get(clientKey) || []).filter((time) => now - time < CONTACT_WINDOW_MS);
+  if (recent.length >= CONTACT_LIMIT) {
+    contactAttempts.set(clientKey, recent);
+    return true;
+  }
+  recent.push(now);
+  contactAttempts.set(clientKey, recent);
+  if (contactAttempts.size > 10_000) {
+    contactAttempts.clear();
+  }
+  return false;
 }
 
 const upload = multer({
@@ -428,20 +447,40 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post("/api/contact", async (req, res) => {
     try {
-      const validatedData = insertContactMessageSchema.parse(req.body);
-      await sendContactMessageWithMailerSend(validatedData);
-      const message = await storage.createContactMessage(validatedData);
-      if (!isBotRequest(req)) {
-        recordEvent({
-          ...buildBaseEvent(req, "/ :: contact-submit", {
-            ...req.query,
-            sessionId: req.body?.analyticsSessionId,
-          }),
-          type: "contact",
-          target: "contact-submit",
-        });
+      const question = contactQuestionSchema.parse(req.body);
+
+      // Silently accept bots and honeypot hits so they get no signal to retry.
+      if (question.website || isBotRequest(req)) {
+        return res.status(201).json({ message: "Message sent successfully" });
       }
-      res.status(201).json({ message: "Message sent successfully", id: message.id });
+
+      if (isContactRateLimited(getClientIp(req))) {
+        return res.status(429).json({ message: "Too many messages. Please try again later." });
+      }
+
+      const comment = await storage.createComment({
+        message: question.message,
+        ...(question.email ? { email: question.email } : {}),
+        isPublic: question.isPublic,
+      });
+
+      // The question is already saved (visible in admin), so an email failure is logged, not surfaced.
+      try {
+        await sendContactMessageWithMailerSend(question);
+      } catch (error) {
+        console.error("Failed to email contact question:", error);
+      }
+
+      recordEvent({
+        ...buildBaseEvent(req, "/ :: contact-submit", {
+          ...req.query,
+          sessionId: question.analyticsSessionId,
+        }),
+        type: "contact",
+        target: "contact-submit",
+      });
+
+      res.status(201).json({ message: "Message sent successfully", id: comment.id, published: comment.isPublic });
     } catch (error) {
       if (error instanceof ZodError) {
         return res.status(400).json({ message: "Invalid contact form data" });
@@ -449,6 +488,70 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       console.error("Failed to process contact message:", error);
       res.status(500).json({ message: "Failed to send message" });
+    }
+  });
+
+  app.get("/api/comments", async (_req, res) => {
+    try {
+      const comments = await storage.getComments();
+      res.setHeader("Cache-Control", "no-cache");
+      res.status(200).json(toPublicComments(comments));
+    } catch (error) {
+      console.error("Failed to load comments:", error);
+      res.status(500).json({ message: "Failed to load comments" });
+    }
+  });
+
+  app.get("/api/admin/comments", async (req, res) => {
+    if (!requireAdmin(req, res)) {
+      return;
+    }
+
+    try {
+      const comments = await storage.getComments();
+      res.status(200).json(comments.sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+    } catch (error) {
+      console.error("Failed to load admin comments:", error);
+      res.status(500).json({ message: "Failed to load comments" });
+    }
+  });
+
+  app.patch("/api/admin/comments/:id", async (req, res) => {
+    if (!requireAdmin(req, res)) {
+      return;
+    }
+
+    try {
+      const update = commentUpdateSchema.parse(req.body);
+      const updated = await storage.updateComment(req.params.id, update);
+      if (!updated) {
+        return res.status(404).json({ message: "Comment not found" });
+      }
+      res.status(200).json(updated);
+    } catch (error) {
+      if (error instanceof ZodError) {
+        return res.status(400).json({ message: "Invalid comment update" });
+      }
+
+      console.error("Failed to update comment:", error);
+      res.status(500).json({ message: "Failed to update comment" });
+    }
+  });
+
+  app.delete("/api/admin/comments/:id", async (req, res) => {
+    if (!requireAdmin(req, res)) {
+      return;
+    }
+
+    try {
+      const deleted = await storage.deleteComment(req.params.id);
+      if (!deleted) {
+        return res.status(404).json({ message: "Comment not found" });
+      }
+      res.status(200).json({ ok: true });
+    } catch (error) {
+      console.error("Failed to delete comment:", error);
+      res.status(500).json({ message: "Failed to delete comment" });
     }
   });
 

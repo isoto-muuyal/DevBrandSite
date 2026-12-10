@@ -1,7 +1,10 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import {
+  DEFAULT_HERO_MEDIA,
   HOME_SECTION_IDS,
+  isSafeImageUrl,
+  normalizeHeroMedia,
   applyLocaleOverrides,
   diffLocale,
   flattenLocale,
@@ -89,5 +92,37 @@ describe("sanitizeSiteContent", () => {
     assert.equal(siteContentSchema.safeParse({ sections: [], locales: { en: {}, es: {} } }).success, true);
     assert.equal(siteContentSchema.safeParse({ sections: [{ id: "evil", visible: true }], locales: { en: {}, es: {} } }).success, false);
     assert.equal(siteContentSchema.safeParse({ sections: [], locales: { en: { a: 1 }, es: {} } }).success, false);
+  });
+});
+
+describe("hero media", () => {
+  test("missing media falls back to defaults (backward compatible)", () => {
+    assert.deepEqual(normalizeHeroMedia(undefined), DEFAULT_HERO_MEDIA);
+    const content = sanitizeSiteContent({ sections: [], locales: { en: {}, es: {} } }, { en, es });
+    assert.deepEqual(content.media, DEFAULT_HERO_MEDIA);
+  });
+
+  test("clamps positions and size", () => {
+    const media = normalizeHeroMedia({ profileX: -20, profileY: 500, profileSize: 9999, bannerFocusY: 42.456 });
+    assert.equal(media.profileX, 0);
+    assert.equal(media.profileY, 130);
+    assert.equal(media.profileSize, 160);
+    assert.equal(media.bannerFocusY, 42.5);
+  });
+
+  test("only same-origin paths or https URLs are accepted", () => {
+    assert.equal(isSafeImageUrl("/content/blog_entries/img/1-banner.png"), true);
+    assert.equal(isSafeImageUrl("https://images.example.com/a.jpg"), true);
+    assert.equal(isSafeImageUrl("//evil.example.com/a.jpg"), false);
+    assert.equal(isSafeImageUrl("javascript:alert(1)"), false);
+    assert.equal(isSafeImageUrl("http://insecure.example.com/a.jpg"), false);
+    assert.equal(normalizeHeroMedia({ bannerUrl: "javascript:alert(1)" }).bannerUrl, DEFAULT_HERO_MEDIA.bannerUrl);
+  });
+
+  test("schema accepts partial media and rejects unsafe URLs", () => {
+    const ok = { sections: [], locales: { en: {}, es: {} }, media: { profileX: 40 } };
+    assert.equal(siteContentSchema.safeParse(ok).success, true);
+    const bad = { sections: [], locales: { en: {}, es: {} }, media: { bannerUrl: "javascript:x" } };
+    assert.equal(siteContentSchema.safeParse(bad).success, false);
   });
 });

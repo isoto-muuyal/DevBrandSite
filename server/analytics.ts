@@ -46,6 +46,15 @@ export type Dashboard = {
     contactSubmissions: number;
     contactConversionRate: number;
   };
+  /** One row per UTC day in the range, zero-filled. */
+  daily: Array<{
+    date: string;
+    visitors: number;
+    pageViews: number;
+    clicks: number;
+    downloads: number;
+    contacts: number;
+  }>;
   topPages: Array<{ page: string; views: number; visitors: number }>;
   topArticles: Array<{ slug: string; views: number; visitors: number }>;
   sources: Array<{ source: string; sessions: number; visitors: number; pageViews: number }>;
@@ -272,6 +281,34 @@ export function buildDashboard(events: AnalyticsEvent[], days: DashboardRange, n
     outbound.set(key, row);
   }
 
+  const dailyBuckets = new Map<
+    string,
+    { visitors: Set<string>; pageViews: number; clicks: number; downloads: number; contacts: number }
+  >();
+  for (let day = new Date(start.toISOString().slice(0, 10)); day <= end; day.setUTCDate(day.getUTCDate() + 1)) {
+    dailyBuckets.set(day.toISOString().slice(0, 10), {
+      visitors: new Set<string>(),
+      pageViews: 0,
+      clicks: 0,
+      downloads: 0,
+      contacts: 0,
+    });
+  }
+  for (const event of inRange) {
+    const bucket = dailyBuckets.get(event.timestamp.slice(0, 10));
+    if (!bucket) continue;
+    if (event.type === "visit") {
+      bucket.visitors.add(event.visitorId);
+      bucket.pageViews += 1;
+    } else if (event.type === "interaction") {
+      bucket.clicks += 1;
+    } else if (event.type === "download") {
+      bucket.downloads += 1;
+    } else if (event.type === "contact") {
+      bucket.contacts += 1;
+    }
+  }
+
   const contactSubmissions = inRange.filter((event) => event.type === "contact").length;
   const convertedSessions = humanSessions.filter((session) => session.converted).length;
 
@@ -290,6 +327,14 @@ export function buildDashboard(events: AnalyticsEvent[], days: DashboardRange, n
       contactConversionRate:
         humanSessions.length > 0 ? Number(((convertedSessions / humanSessions.length) * 100).toFixed(2)) : 0,
     },
+    daily: Array.from(dailyBuckets.entries()).map(([date, bucket]) => ({
+      date,
+      visitors: bucket.visitors.size,
+      pageViews: bucket.pageViews,
+      clicks: bucket.clicks,
+      downloads: bucket.downloads,
+      contacts: bucket.contacts,
+    })),
     topPages: topN(pageRows, (row) => row.views, 10),
     topArticles: topN(
       pageRows
